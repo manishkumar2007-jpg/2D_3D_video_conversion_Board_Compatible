@@ -1,0 +1,6 @@
+{
+    "3d_strength": 0.71,
+    "maximum_disparity": 24,
+    "depth_inversion": false,
+    "temporal_smoothing": 0.44
+}
