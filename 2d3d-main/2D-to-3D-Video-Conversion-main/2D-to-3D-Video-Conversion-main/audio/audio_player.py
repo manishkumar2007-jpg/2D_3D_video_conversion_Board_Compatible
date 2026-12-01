@@ -26,6 +26,7 @@ class AudioPlayer:
 
     def wait_until_ready(self, timeout_seconds=20):
         deadline = time.monotonic() + timeout_seconds
+
         while time.monotonic() < deadline:
             self.app.processEvents()
             status = self.player.mediaStatus()
@@ -34,15 +35,13 @@ class AudioPlayer:
                 QMediaPlayer.MediaStatus.LoadedMedia,
                 QMediaPlayer.MediaStatus.BufferedMedia,
             ):
-                if not self.player.hasAudio():
-                    raise RuntimeError(
-                        "The selected video does not contain an audio stream."
-                    )
-                return
+                return bool(self.player.hasAudio())
 
             if status == QMediaPlayer.MediaStatus.InvalidMedia:
                 detail = self.player.errorString() or "Unsupported media file."
-                raise RuntimeError(f"Qt could not load the video's audio: {detail}")
+                raise RuntimeError(
+                    f"Qt could not load the video's audio: {detail}"
+                )
 
             if self.player.error() != QMediaPlayer.Error.NoError:
                 detail = self.player.errorString() or "Unknown media error."
@@ -74,7 +73,8 @@ class AudioPlayer:
     def is_finished(self):
         return (
             self.player.mediaStatus() == QMediaPlayer.MediaStatus.EndOfMedia
-            or self.player.playbackState() == QMediaPlayer.PlaybackState.StoppedState
+            or self.player.playbackState()
+            == QMediaPlayer.PlaybackState.StoppedState
         )
 
     def stop(self):

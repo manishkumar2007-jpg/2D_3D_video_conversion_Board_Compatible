@@ -324,26 +324,43 @@ def play_video_with_audio(video_path, option, settings, app):
         height * processing_width / width
     )
 
-    # INITIALIZE AUDIO
+    # INITIALIZE AUDIO (if the selected video contains an audio stream).
+    # Videos without audio continue using a simple monotonic playback clock.
+
+    audio = None
+    audio_enabled = False
 
     try:
+        audio = AudioPlayer(video_path, app)
 
-        audio = AudioPlayer(
-            video_path,
-            app
-        )
+        print("\nLoading media...")
 
-        print("\nLoading audio...")
+        audio_enabled = audio.wait_until_ready()
 
-        audio.wait_until_ready()
+        if audio_enabled:
+            print("Audio track detected. Audio will follow the video.")
+
+        else:
+            print("No audio track detected. Playing video silently.")
+
+            audio.stop()
+            audio = None
 
     except Exception as error:
 
-        cap.release()
+        # A media/audio backend issue should not prevent silent video playback.
 
-        print("Audio initialization failed:", error)
+        print("Audio unavailable; continuing without audio:", error)
 
-        return
+        if audio is not None:
+            try:
+                audio.stop()
+            except Exception:
+                pass
+
+        audio = None
+        audio_enabled = False
+
 
     # INITIALIZE PROCESSORS
 
@@ -377,7 +394,12 @@ def play_video_with_audio(video_path, option, settings, app):
 
     paused = False
 
-    audio.play()
+    silent_position = 0.0
+
+    silent_clock_started = time.perf_counter()
+
+    if audio_enabled:
+        audio.play()
 
     try:
 
@@ -387,15 +409,35 @@ def play_video_with_audio(video_path, option, settings, app):
 
             if not paused:
 
-                # AUDIO POSITION IS THE PLAYBACK CLOCK
+                # Use the audio timeline when available; otherwise use a
+                # monotonic clock so silent videos retain normal playback.
 
-                audio_position = audio.position_seconds()
+                if audio_enabled:
 
-                if audio.is_finished():
+                    audio_position = audio.position_seconds()
 
-                    print("\nPlayback finished.")
+                    if audio.is_finished():
 
-                    break
+                        print("\\nPlayback finished.")
+
+                        break
+
+                else:
+
+                    audio_position = silent_position + (
+                        time.perf_counter() - silent_clock_started
+                    )
+
+                    if (
+                        duration > 0
+                        and audio_position >= duration
+                        and current_frame >= total_frames - 1
+                    ):
+
+                        print("\\nPlayback finished.")
+
+                        break
+
 
                 target_frame = int(
                     audio_position * fps
@@ -462,15 +504,18 @@ def play_video_with_audio(video_path, option, settings, app):
                         output
                     )
 
+
             # KEYBOARD CONTROLS
 
             key = cv2.waitKey(5) & 0xFF
+
 
             # EXIT
 
             if key in [ord("q"), ord("Q"), 27]:
 
                 break
+
 
             # PAUSE / RESUME
 
@@ -480,21 +525,44 @@ def play_video_with_audio(video_path, option, settings, app):
 
                 if paused:
 
-                    audio.pause()
+                    if audio_enabled:
+
+                        audio.pause()
+
+                    else:
+
+                        silent_position += (
+                            time.perf_counter() - silent_clock_started
+                        )
 
                     print("Paused.")
 
                 else:
 
-                    audio.play()
+                    if audio_enabled:
+
+                        audio.play()
+
+                    else:
+
+                        silent_clock_started = time.perf_counter()
 
                     print("Resumed.")
+
 
             # RESTART
 
             elif key in [ord("r"), ord("R")]:
 
-                audio.seek_seconds(0)
+                if audio_enabled:
+
+                    audio.seek_seconds(0)
+
+                else:
+
+                    silent_position = 0.0
+
+                    silent_clock_started = time.perf_counter()
 
                 cap.set(
                     cv2.CAP_PROP_POS_FRAMES,
@@ -512,20 +580,36 @@ def play_video_with_audio(video_path, option, settings, app):
 
                 paused = False
 
-                audio.play()
+                if audio_enabled:
+
+                    audio.play()
 
                 print("Restarted.")
+
 
             # REWIND
 
             elif key in [ord("a"), ord("A"), 81]:
 
-                target = max(
-                    0,
-                    audio.position_seconds() - 5
+                current_position = (
+                    audio.position_seconds() if audio_enabled
+                    else silent_position + (
+                        0 if paused
+                        else time.perf_counter() - silent_clock_started
+                    )
                 )
 
-                audio.seek_seconds(target)
+                target = max(0, current_position - 5)
+
+                if audio_enabled:
+
+                    audio.seek_seconds(target)
+
+                else:
+
+                    silent_position = target
+
+                    silent_clock_started = time.perf_counter()
 
                 cap.set(
                     cv2.CAP_PROP_POS_FRAMES,
@@ -543,16 +627,30 @@ def play_video_with_audio(video_path, option, settings, app):
 
                 print("Rewind:", format_time(target))
 
+
             # FORWARD
 
             elif key in [ord("d"), ord("D"), 83]:
 
-                target = min(
-                    duration,
-                    audio.position_seconds() + 5
+                current_position = (
+                    audio.position_seconds() if audio_enabled
+                    else silent_position + (
+                        0 if paused
+                        else time.perf_counter() - silent_clock_started
+                    )
                 )
 
-                audio.seek_seconds(target)
+                target = min(duration, current_position + 5)
+
+                if audio_enabled:
+
+                    audio.seek_seconds(target)
+
+                else:
+
+                    silent_position = target
+
+                    silent_clock_started = time.perf_counter()
 
                 cap.set(
                     cv2.CAP_PROP_POS_FRAMES,
@@ -570,9 +668,12 @@ def play_video_with_audio(video_path, option, settings, app):
 
                 print("Forward:", format_time(target))
 
+
     finally:
 
-        audio.stop()
+        if audio_enabled and audio is not None:
+
+            audio.stop()
 
         cap.release()
 
